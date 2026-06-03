@@ -1,0 +1,104 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: kla-klouk-admin-service
+  namespace: dev-kla-klouk
+spec:
+  replicas: 1
+  strategy:
+    canary:
+      steps:
+        - setWeight: 50
+        - pause: {duration: 15s}
+        - setWeight: 100
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app: kla-klouk-admin-service
+  template:
+    metadata:
+      labels:
+        app: kla-klouk-admin-service
+    spec:
+      imagePullSecrets:
+        - name: harbor.gcp
+      containers:
+        - name: kla-klouk-admin-service
+          image: 35.220.207.63/kh-game-dev/kla-klouk-admin-service:20260603145643
+          ports:
+            - containerPort: 3000
+          volumeMounts:
+            - name: timezone
+              mountPath: /etc/timezone
+            - name: localtime
+              mountPath: /etc/localtime
+            - name: kla-klouk-logs
+              mountPath: /app/logs/
+              subPath: kla-klouk-admin-service/logs/golang
+          resources:
+            requests:
+              memory: "512Mi"
+            limits:
+              memory: "1Gi"
+          readinessProbe:
+            tcpSocket:
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 3
+            timeoutSeconds: 3
+          livenessProbe:
+            tcpSocket:
+              port: 3000
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            failureThreshold: 3
+            timeoutSeconds: 3
+      volumes:
+        - name: timezone
+          hostPath:
+            path: /etc/timezone
+            type: File
+        - name: localtime
+          hostPath:
+            path: /etc/localtime
+            type: File
+        - name: kla-klouk-logs
+          persistentVolumeClaim:
+            claimName: kla-klouk-logs-pvc
+
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: kla-klouk-admin-service
+  namespace: dev-kla-klouk
+spec:
+  scaleTargetRef:
+    apiVersion: argoproj.io/v1alpha1
+    kind: Rollout
+    name: kla-klouk-admin-service
+  minReplicas: 1
+  maxReplicas: 1
+  metrics:
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 85
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kla-klouk-admin-service
+  namespace: dev-kla-klouk
+spec:
+  selector:
+    app: kla-klouk-admin-service
+  ports:
+    - port: 3000
+      targetPort: 3000
+      nodePort: 31500
+  type: NodePort
